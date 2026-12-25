@@ -1,0 +1,74 @@
+name: ReClip CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python-tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [bot, dashboard, reclip, github-config]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            bot/requirements.txt
+            dashboard/requirements.txt
+            reclip/requirements.txt
+
+      - name: Install test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r bot/requirements.txt
+          pip install -r dashboard/requirements.txt
+          pip install -r reclip/requirements.txt
+          pip install pytest pytest-asyncio pyyaml
+
+      - name: Compile Python source
+        run: python -m compileall -q bot dashboard reclip
+
+      - name: Run test suite
+        env:
+          ADMIN_USER: admin
+          SECRET_KEY: ci-only-secret-key-that-is-at-least-32-characters-long
+          COOKIE_SECURE: "false"
+        run: |
+          case "${{ matrix.suite }}" in
+            bot) cd bot && python -m pytest -q tests ;;
+            dashboard) cd dashboard && python -m pytest -q tests ;;
+            reclip) cd reclip && python -m pytest -q tests ;;
+            github-config) python -m pytest -q .github/tests ;;
+          esac
+
+  docker-build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [bot, reclip, dashboard]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./${{ matrix.service }}
+          push: false

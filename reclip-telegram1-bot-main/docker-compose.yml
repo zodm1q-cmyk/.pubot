@@ -1,0 +1,123 @@
+services:
+  telegram-bot-api:
+    image: ghcr.io/gramiojs/telegram-bot-api:latest
+    init: true
+    environment:
+      TELEGRAM_API_ID: ${TELEGRAM_API_ID:?Set TELEGRAM_API_ID from my.telegram.org}
+      TELEGRAM_API_HASH: ${TELEGRAM_API_HASH:?Set TELEGRAM_API_HASH from my.telegram.org}
+      TELEGRAM_LOCAL: "1"
+      TELEGRAM_WORK_DIR: /var/lib/telegram-bot-api
+      TELEGRAM_HTTP_PORT: 8081
+      TELEGRAM_VERBOSITY: ${TELEGRAM_API_VERBOSITY:-1}
+    volumes:
+      - telegram-bot-api-data:/var/lib/telegram-bot-api
+      # The Bot API server must see downloaded media at the exact same path
+      # that the bot passes as a file:// URI.
+      - downloads:/downloads
+    networks:
+      - app-network
+    restart: unless-stopped
+
+  reclip:
+    image: ghcr.io/${GHCR_OWNER:-gth-ai}/${GHCR_REPOSITORY:-reclip-telegram-bot}/reclip:${IMAGE_TAG:-latest}
+    build:
+      context: ./reclip
+    init: true
+    environment:
+      HOST: 0.0.0.0
+      PORT: 8899
+      MAX_CONCURRENT_DOWNLOADS: ${MAX_CONCURRENT_DOWNLOADS:-2}
+      MAX_ACTIVE_JOBS: ${MAX_ACTIVE_JOBS:-6}
+      DOWNLOAD_TIMEOUT: ${DOWNLOAD_TIMEOUT:-900}
+      JOB_RETENTION_SECONDS: ${JOB_RETENTION_SECONDS:-86400}
+      DOWNLOADS_PATH: /downloads
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    volumes:
+      - downloads:/downloads
+    networks:
+      - app-network
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8899/health', timeout=3)"
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+
+  bot:
+    image: ghcr.io/${GHCR_OWNER:-gth-ai}/${GHCR_REPOSITORY:-reclip-telegram-bot}/bot:${IMAGE_TAG:-latest}
+    build:
+      context: ./bot
+    init: true
+    environment:
+      BOT_TOKEN: ${BOT_TOKEN:?Set BOT_TOKEN from @BotFather}
+      OWNER_ID: ${OWNER_ID:?Set OWNER_ID to your numeric Telegram user ID}
+      TELEGRAM_API_BASE_URL: http://telegram-bot-api:8081/bot
+      TELEGRAM_FILE_BASE_URL: http://telegram-bot-api:8081/file/bot
+      TELEGRAM_UPLOAD_MAX_MB: ${TELEGRAM_UPLOAD_MAX_MB:-1900}
+      TELEGRAM_UPLOAD_READ_TIMEOUT: ${TELEGRAM_UPLOAD_READ_TIMEOUT:-7200}
+      RECLIP_URL: http://reclip:8899
+      DOWNLOADS_PATH: /downloads
+      BOT_STATE_PATH: /data/bot_state.db
+      DOWNLOAD_POLL_INTERVAL: ${DOWNLOAD_POLL_INTERVAL:-2}
+      DOWNLOAD_WAIT_TIMEOUT: ${DOWNLOAD_WAIT_TIMEOUT:-1800}
+      CLEANUP_MAX_AGE_HOURS: ${CLEANUP_MAX_AGE_HOURS:-1}
+      CLEANUP_MAX_DISK_MB: ${CLEANUP_MAX_DISK_MB:-5000}
+      CLEANUP_INTERVAL_SECONDS: ${CLEANUP_INTERVAL_SECONDS:-300}
+      DASHBOARD_URL: http://dashboard:8080
+      EVENT_TOKEN: ${DASHBOARD_EVENT_SECRET:?Set DASHBOARD_EVENT_SECRET}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    volumes:
+      - downloads:/downloads
+      - bot-state:/data
+    depends_on:
+      telegram-bot-api:
+        condition: service_healthy
+      reclip:
+        condition: service_healthy
+      dashboard:
+        condition: service_started
+    networks:
+      - app-network
+    restart: unless-stopped
+
+  dashboard:
+    image: ghcr.io/${GHCR_OWNER:-gth-ai}/${GHCR_REPOSITORY:-reclip-telegram-bot}/dashboard:${IMAGE_TAG:-latest}
+    build:
+      context: ./dashboard
+    init: true
+    environment:
+      ADMIN_USER: ${DASHBOARD_USER:-admin}
+      ADMIN_PASSWORD: ${DASHBOARD_PASSWORD:?Set a strong DASHBOARD_PASSWORD}
+      DB_PATH: /data/reclip_bot.db
+      DOWNLOADS_PATH: /downloads
+      RECLIP_URL: http://reclip:8899
+      SECRET_KEY: ${DASHBOARD_SECRET_KEY:?Set a random DASHBOARD_SECRET_KEY}
+      EVENT_TOKEN: ${DASHBOARD_EVENT_SECRET:?Set DASHBOARD_EVENT_SECRET}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      CLEANUP_MAX_DISK_MB: ${CLEANUP_MAX_DISK_MB:-5000}
+    volumes:
+      - dashboard-data:/data
+      - downloads:/downloads
+    ports:
+      - "${DASHBOARD_BIND:-0.0.0.0}:${DASHBOARD_PORT:-8080}:8080"
+    depends_on:
+      reclip:
+        condition: service_healthy
+    networks:
+      - app-network
+    restart: unless-stopped
+
+volumes:
+  downloads:
+  bot-state:
+  dashboard-data:
+  telegram-bot-api-data:
+
+networks:
+  app-network:
+    driver: bridge
