@@ -1,0 +1,18 @@
+.env
+.env.*
+!.env.example
+.venv/
+downloads/
+__pycache__/
+*.pyc
+.pytest_cache/
+DESIGN.md
+CLAUDE.md
+docs/
+
+# Local bot state
+bot_state.db
+
+# Local site-auth cookies (session credentials; never commit)
+secrets/*
+!secrets/.gitkeep
